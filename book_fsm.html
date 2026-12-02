@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Генератор книг (FSM)</title>
+<style>
+  :root{ --accent:#7c4dff; --bg:#f7f7fb; --card:#ffffff; --border:#e2e2ec; }
+  *{ box-sizing:border-box; }
+  body{ font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:#22242c; margin:0; padding:24px; }
+  h1{ font-size:22px; margin:0 0 14px; }
+  .status{ background:#fffbe8; border:1px solid #f0e2a8; border-radius:10px; padding:12px 14px; margin-bottom:16px; white-space:pre-wrap; }
+  .wrap{ display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap; }
+  .col{ flex:1 1 420px; background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; min-width:340px; }
+  label{ display:block; font-size:13px; font-weight:600; margin:12px 0 4px; }
+  textarea, input, select{ width:100%; border:1px solid var(--border); border-radius:8px; padding:8px 10px; font:inherit; background:#fff; }
+  textarea{ resize:vertical; }
+  .row{ display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  button{ border:1px solid var(--border); background:#f2f2f8; color:#22242c; border-radius:8px; padding:8px 12px; font:inherit; cursor:pointer; }
+  button:hover{ background:#e9e9f4; }
+  button.primary{ background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover{ background:#6a3ce6; }
+  details.acc{ border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-top:14px; background:#fcfcff; }
+  details.acc summary{ cursor:pointer; font-weight:600; }
+  .files{ margin-top:16px; display:flex; flex-direction:column; gap:6px; }
+  .files button{ text-align:left; }
+  .muted{ color:#7a7a8c; font-size:12px; margin-top:10px; }
+  .flash{ color:#b3541e; font-size:13px; margin-top:6px; min-height:18px; }
+</style>
+</head>
+<body>
+<h1>📚 Пошаговый генератор книг на базе FSM</h1>
+<div class="status" id="statusBox">👋 Шаг 0: введите тему книги, чтобы начать.</div>
+
+<div class="wrap">
+  <div class="col">
+    <label>Промпт для нейросети (можно править перед копированием)</label>
+    <textarea id="promptOutput" rows="8" placeholder="Здесь появится промпт, который нужно скопировать в нейросеть..."></textarea>
+    <div class="row"><button onclick="copyPrompt()">📋 Копировать промпт</button></div>
+
+    <details class="acc">
+      <summary>⚙️ Шаблоны промптов книги (жанры)</summary>
+      <p class="muted">Выберите жанр — его промпты подставятся автоматически. Текст можно менять: правки сразу применяются и сохраняются кнопкой.</p>
+      <label>Шаблон жанра</label>
+      <select id="genreDd" onchange="onGenreSelect(this.value)"></select>
+      <label>Шаблон промпта для оглавления ({topic})</label>
+      <textarea id="tocTpl" rows="5" oninput="onTocTplEdit(this.value)"></textarea>
+      <label>Шаблон промпта для глав ({topic}, {chapter})</label>
+      <textarea id="chapTpl" rows="7" oninput="onChapTplEdit(this.value)"></textarea>
+      <label>Название для нового шаблона</label>
+      <input id="newTplName" placeholder="Например: Роман-антиутопия">
+      <div class="row">
+        <button onclick="saveCurrentTpl()">💾 Сохранить в выбранный шаблон</button>
+        <button onclick="saveAsNewTpl()">➕ Сохранить как новый шаблон</button>
+      </div>
+    </details>
+
+    <details class="acc">
+      <summary>🖼️ Шаблоны промптов для описаний картинок</summary>
+      <label>Тип изображения</label>
+      <select id="imgDd" onchange="onImgSelect(this.value)"></select>
+      <label>Шаблон промпта ({topic}, {chapter})</label>
+      <textarea id="imgTpl" rows="6" oninput="onImgTplEdit(this.value)"></textarea>
+      <label>Название для нового шаблона</label>
+      <input id="imgNewName">
+      <div class="row">
+        <button onclick="saveCurrentImgTpl()">💾 Сохранить в выбранный шаблон</button>
+        <button onclick="saveAsNewImgTpl()">➕ Сохранить как новый шаблон</button>
+      </div>
+      <div class="row"><button onclick="buildImagePrompt()">🖼️ Собрать промпт для картинки</button></div>
+      <label>Промпт для описания картинки (можно править)</label>
+      <textarea id="imgPromptOutput" rows="6"></textarea>
+      <label>Ответ нейросети с описанием картинки</label>
+      <textarea id="imgAnswer" rows="5"></textarea>
+      <div class="row"><button onclick="logImageStep()">📓 Записать запрос и ответ в журнал</button></div>
+    </details>
+
+    <div class="files">
+      <button onclick="downloadChapter()">💾 Скачать текущую главу (.md)</button>
+      <button onclick="downloadBook()">📥 Скачать готовую книгу (.md)</button>
+      <button onclick="downloadJournal()">📓 Скачать журнал запросов и ответов (.md)</button>
+      <div class="flash" id="fileMsg"></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <label id="inputLabel">Какую книжку написать? Введите тему:</label>
+    <textarea id="userInput" rows="2" placeholder="Например: Основы инвестиций для начинающих"></textarea>
+    <div class="row">
+      <button onclick="goBack()">⬅️ Назад</button>
+      <button class="primary" onclick="submit()">Вперёд / Отправить ➡️</button>
+    </div>
+    <div class="row">
+      <button onclick="rebuild()">🔄 Пересобрать промпт из шаблона</button>
+      <button onclick="resetFsm()">Сбросить / Начать заново</button>
+    </div>
+    <div class="row">
+      <button onclick="saveChapterMd()">💾 Сохранить главу (.md)</button>
+      <button onclick="saveBookMd()">💾 Сохранить всю книгу (.md)</button>
+    </div>
+    <p class="muted">Все файлы формируются прямо в браузере и скачиваются на кнопки выше. Шаблоны промптов сохраняются в память браузера (localStorage) и переживают перезагрузку страницы.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------
+// ШАБЛОНЫ ПРОМПТОВ ДЛЯ КНИГИ (по жанрам)
+// ---------------------------------------------------------------
+function defaultBookTemplates(){
+  return {
+    "Универсальный": {
+      toc: 'Составь подробное оглавление для книги на тему: "{topic}".\nВыведи только пронумерованный список глав (по одной главе на строку), без вступлений и пояснений.',
+      chapter: 'Ты пишешь книгу на тему "{topic}".\nНапиши подробный, увлекательный текст для главы: "{chapter}".\nРаскрой тему глубоко, используй примеры и структурируй текст. Пиши только текст главы, не задавай дополнительных вопросов.'
+    },
+    "Художественная (фантастика / фэнтези)": {
+      toc: 'Составь оглавление художественной книги в жанре фантастики или фэнтези на тему: "{topic}".\nГлавы должны выстраивать цельную сюжетную арку: завязка, развитие, кульминация, развязка. Для каждой главы дай номер и цепляющее название. Выведи только список глав, по одной на строку, без вступлений.',
+      chapter: 'Ты пишешь художественную книгу в жанре фантастики/фэнтези на тему "{topic}".\nНапиши текст главы: "{chapter}".\nТребования: живые сцены и диалоги, яркие образы, сенсорные детали, внутренний конфликт героя, в конце главы — крючок, ведущий к следующей. Показывай, а не рассказывай. Пиши только текст главы, без вопросов и пояснений.'
+    },
+    "Детектив / триллер": {
+      toc: 'Составь оглавление детектива или триллера на тему: "{topic}".\nПродумай последовательность глав как расследование: преступление, улики, ложные следы, сюжетные повороты, разоблачение. Выведи только пронумерованный список глав, по одной на строку.',
+      chapter: 'Ты пишешь детектив/триллер на тему "{topic}".\nНапиши текст главы: "{chapter}".\nТребования: нарастающее напряжение, загадки и улики, достоверные детали, умолчания, которые внимательный читатель сможет разгадать раньше героя. Пиши только текст главы, без вопросов.'
+    },
+    "Нон-фикшн / обучающая": {
+      toc: 'Составь оглавление обучающей книги на тему: "{topic}".\nЛогика построения: от простого к сложному, каждая глава — отдельный навык или блок знаний. Выведи только пронумерованный список глав, по одной на строку.',
+      chapter: 'Ты пишешь обучающую книгу на тему "{topic}".\nНапиши текст главы: "{chapter}".\nТребования: чёткая структура с подзаголовками, объяснение простым языком, конкретные примеры, практические задания и краткое резюме в конце главы. Пиши только текст главы.'
+    },
+    "Бизнес / саморазвитие": {
+      toc: 'Составь оглавление практической книги (бизнес/саморазвитие) на тему: "{topic}".\nГлавы должны давать понятную систему действий: от мышления к инструментам и типичным ошибкам. Выведи только пронумерованный список глав, по одной на строку.',
+      chapter: 'Ты пишешь практическую книгу (бизнес/саморазвитие) на тему "{topic}".\nНапиши текст главы: "{chapter}".\nТребования: конкретные шаги и инструменты, примеры и кейсы, разбор типичных ошибок, практическое задание читателю в конце. Без воды и общих слов. Пиши только текст главы.'
+    },
+    "Детская книга": {
+      toc: 'Составь оглавление детской книги на тему: "{topic}".\nГлавы короткие, с простыми и понятными ребёнку названиями. Выведи только пронумерованный список глав, по одной на строку.',
+      chapter: 'Ты пишешь детскую книгу на тему "{topic}".\nНапиши текст главы: "{chapter}".\nТребования: простой и живой язык, короткие предложения, добрый юмор, диалоги и понятная мораль без нравоучений. Пиши только текст главы.'
+    }
+  };
+}
+
+// ---------------------------------------------------------------
+// ШАБЛОНЫ ПРОМПТОВ ДЛЯ ОПИСАНИЙ КАРТИНОК (иллюстрации)
+// ---------------------------------------------------------------
+function defaultImageTemplates(){
+  return {
+    "Иллюстрация к главе": "Составь описание изображения-иллюстрации для главы «{chapter}» книги на тему «{topic}».\nОпиши: ключевую сцену этой главы, композицию кадра, персонажей (внешность, позы, эмоции), окружение и важные детали, освещение, цветовую палитру, художественный стиль и настроение.\nВыведи готовый промпт одним цельным абзацем, без списка.",
+    "Обложка книги": "Составь описание обложки для книги на тему «{topic}».\nОпиши: центральную композицию, главные образы и символы темы, цветовую палитру, художественный стиль, настроение и место, где будет размещено название книги.\nВыведи готовый промпт одним абзацем.",
+    "Персонаж крупным планом": "Составь описание портрета ключевого персонажа книги на тему «{topic}» из главы «{chapter}».\nОпиши: внешность и возраст, одежду и характерные детали, выражение лица и позу, фон и атмосферу, освещение, художественный стиль.\nВыведи готовый промпт одним абзацем."
+  };
+}
+
+function sanitizeFilename(title, suffix){
+  if (suffix === undefined) suffix = "";
+  const clean = title.replace(/[\\/*?:"<>|]/g, "").trim();
+  return ((clean.slice(0,50)) || "book") + suffix + ".md";
+}
+
+function loadTemplates(){
+  try{
+    const raw = localStorage.getItem("book_fsm_templates");
+    if (raw){
+      const data = JSON.parse(raw);
+      if (data && data.book_templates && data.image_templates) return data;
+    }
+  }catch(e){}
+  return {
+    book_templates: defaultBookTemplates(),
+    image_templates: defaultImageTemplates(),
+    current_book_tpl: "Универсальный",
+    current_img_tpl: "Иллюстрация к главе"
+  };
+}
+
+function persistTemplates(){
+  try{
+    localStorage.setItem("book_fsm_templates", JSON.stringify({
+      book_templates: fsm.book_templates,
+      image_templates: fsm.image_templates,
+      current_book_tpl: fsm.current_book_tpl,
+      current_img_tpl: fsm.current_img_tpl
+    }));
+  }catch(e){}
+}
+
+function createInitialFsm(){
+  const saved = loadTemplates();
+  const bt = saved.book_templates;
+  const it = saved.image_templates;
+  const bookName = bt[saved.current_book_tpl] ? saved.current_book_tpl : "Универсальный";
+  const imgName = it[saved.current_img_tpl] ? saved.current_img_tpl : "Иллюстрация к главе";
+  return {
+    state: "ASK_TOPIC", topic: "", book_md: "", chapters: [], current_idx: 0,
+    toc_text: "", chapter_texts: {}, history: [],
+    book_templates: bt, image_templates: it,
+    current_book_tpl: bookName, current_img_tpl: imgName,
+    toc_template: bt[bookName].toc,
+    chapter_template: bt[bookName].chapter,
+    img_template: it[imgName]
+  };
+}
+
+let fsm = createInitialFsm();
+
+function buildPrompt(template, topic, chapter){
+  return (template || "").replace(/\{topic\}/g, topic || "").replace(/\{chapter\}/g, chapter || "");
+}
+
+function nowStr(){
+  const d = new Date(), p = n => String(n).padStart(2,"0");
+  return p(d.getDate())+"."+p(d.getMonth()+1)+"."+d.getFullYear()+" "+p(d.getHours())+":"+p(d.getMinutes());
+}
+
+function addHistory(label, prompt, answer){
+  let attempt = 0;
+  for (const e of fsm.history){
+    if (e.label.split(" (повтор")[0] === label) attempt++;
+  }
+  const display = attempt === 0 ? label : label + " (повтор " + attempt + ")";
+  fsm.history.push({label: display, prompt: prompt, answer: answer, time: nowStr()});
+}
+
+// Текстовые генераторы файлов
+function journalMarkdown(){
+  let lines = ["# 📓 Журнал: " + fsm.topic, ""];
+  if (!fsm.history.length) lines.push("*Записей пока нет.*");
+  let i = 0;
+  for (const e of fsm.history){
+    i++;
+    lines.push("## " + i + ". " + e.label);
+    lines.push("*Время: " + e.time + "*");
+    lines.push("");
+    lines.push("**Промпт:**");
+    lines.push("```");
+    lines.push(e.prompt);
+    lines.push("```");
+    lines.push("");
+    lines.push("**Ответ:**");
+    lines.push("```");
+    lines.push(e.answer);
+    lines.push("```");
+    lines.push("");
+    lines.push("---");
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+function bookMarkdown(){
+  let lines = ["# " + fsm.topic, ""];
+  if (fsm.chapters.length){
+    lines.push("## Оглавление", "");
+    for (const ch of fsm.chapters) lines.push("- " + ch);
+    lines.push("");
+  }
+  fsm.chapters.forEach(function(title, i){
+    lines.push("## " + title, "");
+    const body = (fsm.chapter_texts[i] || "").trim();
+    lines.push(body ? body : "*глава ещё не написана*", "");
+  });
+  return lines.join("\n");
+}
+
+function chapterMarkdown(idx){
+  return "# " + fsm.topic + "\n\n## " + fsm.chapters[idx] + "\n\n" + fsm.chapter_texts[idx] + "\n";
+}
+
+function rebuildCurrentPrompt(){
+  if (fsm.state === "WAIT_TOC") return buildPrompt(fsm.toc_template, fsm.topic);
+  if (fsm.state === "WRITE_CHAPTER" && fsm.chapters.length)
+    return buildPrompt(fsm.chapter_template, fsm.topic, fsm.chapters[fsm.current_idx]);
+  return "";
+}
+
+function stepStatus(extra){
+  let base;
+  if (fsm.state === "ASK_TOPIC") base = "📍 Текущий шаг: ввод темы книги";
+  else if (fsm.state === "WAIT_TOC") base = "📍 Текущий шаг: оглавление";
+  else {
+    const total = fsm.chapters.length || 1;
+    const title = fsm.chapters.length ? fsm.chapters[fsm.current_idx] : "";
+    const has = fsm.chapter_texts[fsm.current_idx] ? "✅ текст сохранён" : "✍️ текста ещё нет";
+    base = "📍 Текущий шаг: глава " + (fsm.current_idx + 1) + " из " + total + " — «" + title + "» (" + has + ")";
+  }
+  return extra ? base + "\n\n" + extra : base;
+}
+
+function carryTemplates(){
+  return {
+    book_templates: fsm.book_templates,
+    image_templates: fsm.image_templates,
+    current_book_tpl: fsm.current_book_tpl,
+    current_img_tpl: fsm.current_img_tpl,
+    toc_template: fsm.toc_template,
+    chapter_template: fsm.chapter_template,
+    img_template: fsm.img_template
+  };
+}
+
+// ---------------------------------------------------------------
+// РАБОТА С ИНТЕРФЕЙСОМ
+// ---------------------------------------------------------------
+function el(id){ return document.getElementById(id); }
+
+function setStatus(text){
+  const esc = text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  el("statusBox").innerHTML = esc
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\n/g, "<br>");
+}
+
+function setPrompt(v){ el("promptOutput").value = v; }
+
+function setInput(label, value, rows){
+  el("inputLabel").textContent = label;
+  const ta = el("userInput");
+  ta.value = value;
+  ta.rows = rows;
+}
+
+function updateGenreSelect(){
+  const dd = el("genreDd");
+  dd.innerHTML = "";
+  Object.keys(fsm.book_templates).forEach(function(name){
+    const o = document.createElement("option");
+    o.value = name; o.textContent = name;
+    dd.appendChild(o);
+  });
+  dd.value = fsm.current_book_tpl;
+  el("tocTpl").value = fsm.toc_template;
+  el("chapTpl").value = fsm.chapter_template;
+}
+
+function updateImgSelect(){
+  const dd = el("imgDd");
+  dd.innerHTML = "";
+  Object.keys(fsm.image_templates).forEach(function(name){
+    const o = document.createElement("option");
+    o.value = name; o.textContent = name;
+    dd.appendChild(o);
+  });
+  dd.value = fsm.current_img_tpl;
+  el("imgTpl").value = fsm.img_template;
+}
+
+function copyPrompt(){
+  const ta = el("promptOutput");
+  ta.select();
+  try{ document.execCommand("copy"); }catch(e){}
+  if (navigator.clipboard) navigator.clipboard.writeText(ta.value).catch(function(){});
+  setFileMsg("Промпт скопирован в буфер обмена.");
+}
+
+function setFileMsg(msg){ el("fileMsg").textContent = msg; }
+
+function download(name, content){
+  const blob = new Blob([content], {type:"text/markdown;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
+}
+
+// ---------------------------------------------------------------
+// ОСНОВНОЙ АВТОМАТ
+// ---------------------------------------------------------------
+function submit(){
+  const text = el("userInput").value.trim();
+  const sentPrompt = el("promptOutput").value.trim();
+
+  if (fsm.state === "ASK_TOPIC"){
+    if (!text){ setStatus(stepStatus("⚠️ Введите название или тему книги.")); return; }
+    fsm.topic = text;
+    fsm.chapters = []; fsm.current_idx = 0;
+    fsm.toc_text = ""; fsm.chapter_texts = {}; fsm.history = [];
+    fsm.state = "WAIT_TOC";
+    const prompt = buildPrompt(fsm.toc_template, text);
+    setStatus(stepStatus("📘 **Книга:** «" + text + "» | Шаблон жанра: «" + fsm.current_book_tpl + "». Скопируйте промпт слева в нейросеть, затем вставьте оглавление в поле ниже."));
+    setPrompt(prompt);
+    setInput("Вставьте оглавление от нейросети", "", 8);
+
+  } else if (fsm.state === "WAIT_TOC"){
+    const chapters = text.split("\n").map(function(s){return s.trim();}).filter(Boolean);
+    if (!chapters.length){ setStatus(stepStatus("⚠️ Оглавление пустое. Вставьте список глав.")); return; }
+    fsm.chapters = chapters;
+    fsm.current_idx = 0;
+    fsm.toc_text = text;
+    fsm.state = "WRITE_CHAPTER";
+    addHistory("Оглавление", sentPrompt || buildPrompt(fsm.toc_template, fsm.topic), text);
+    const prompt = buildPrompt(fsm.chapter_template, fsm.topic, chapters[0]);
+    setStatus(stepStatus("✅ Оглавление принято: " + chapters.length + " глав(ы). Скопируйте промпт и вставьте текст первой главы."));
+    setPrompt(prompt);
+    setInput("Вставьте текст для: " + chapters[0], "", 12);
+
+  } else if (fsm.state === "WRITE_CHAPTER"){
+    if (!text){ setStatus(stepStatus("⚠️ Текст главы пустой. Вставьте сгенерированный текст.")); return; }
+    let idx = fsm.current_idx;
+    const title = fsm.chapters[idx];
+    fsm.chapter_texts[idx] = text;
+    addHistory("Глава " + (idx + 1) + " — «" + title + "»", sentPrompt, text);
+    idx += 1;
+    fsm.current_idx = idx;
+
+    if (idx < fsm.chapters.length){
+      const nxt = fsm.chapters[idx];
+      const prompt = buildPrompt(fsm.chapter_template, fsm.topic, nxt);
+      setStatus(stepStatus("✅ Глава «" + title + "» сохранена. Следующая глава — вставьте её текст ниже."));
+      setPrompt(prompt);
+      setInput("Вставьте текст для: " + nxt, "", 12);
+    } else {
+      // Главы закончились — завершаем книгу, автомат сбрасывается, шаблоны сохраняются
+      download(sanitizeFilename(fsm.topic), bookMarkdown());
+      const finishedTopic = fsm.topic;
+      const keep = carryTemplates();
+      fsm = createInitialFsm();
+      Object.assign(fsm, keep);
+      updateGenreSelect(); updateImgSelect();
+      setStatus(stepStatus("🎉 **Книга «" + finishedTopic + "» полностью готова!** Файл книги скачан.\n\n🔄 **Автомат переведён в режим новой книги.** Введите следующую тему:"));
+      setPrompt("");
+      setInput("Какую следующую книжку написать? Введите тему:", "", 2);
+    }
+  }
+}
+
+function goBack(){
+  const text = el("userInput").value.trim();
+
+  if (fsm.state === "WRITE_CHAPTER"){
+    const idx = fsm.current_idx;
+    if (text) fsm.chapter_texts[idx] = text;
+    if (idx > 0){
+      fsm.current_idx = idx - 1;
+      const prev = fsm.chapters[idx - 1];
+      const saved = fsm.chapter_texts[idx - 1] || "";
+      const prompt = buildPrompt(fsm.chapter_template, fsm.topic, prev);
+      setStatus(stepStatus("⬅️ Вернулись к предыдущей главе. Черновик этой главы сохранён в памяти."));
+      setInput("Вставьте текст для: " + prev + (saved ? " (черновик ниже)" : ""), saved, 12);
+    } else {
+      fsm.state = "WAIT_TOC";
+      setStatus(stepStatus("⬅️ Вернулись к оглавлению — его можно поправить и пройти заново."));
+      setInput("Вставьте оглавление от нейросети", fsm.toc_text || "", 8);
+    }
+
+  } else if (fsm.state === "WAIT_TOC"){
+    if (text) fsm.toc_text = text;
+    fsm.state = "ASK_TOPIC";
+    setStatus(stepStatus("⬅️ Вернулись к теме. Её можно изменить — но это начнёт новую книгу (журнал и файлы прежней темы останутся на диске)."));
+    setInput("Какую книжку написать? Введите тему:", fsm.topic, 2);
+
+  } else {
+    setStatus(stepStatus("ℹ️ Дальше назад некуда."));
+  }
+}
+
+function resetFsm(){
+  const keep = carryTemplates();
+  fsm = createInitialFsm();
+  Object.assign(fsm, keep);
+  updateGenreSelect(); updateImgSelect();
+  setStatus(stepStatus("🔄 **Диалог сброшен.** Введите тему новой книги:"));
+  setPrompt("");
+  setInput("Какую книжку написать? Введите тему:", "", 2);
+}
+
+function rebuild(){
+  const prompt = rebuildCurrentPrompt();
+  if (!prompt){ setStatus(stepStatus("ℹ️ Сначала введите тему книги.")); return; }
+  setPrompt(prompt);
+  setStatus(stepStatus("🔄 Промпт пересобран из текущих шаблонов."));
+}
+
+// ---------------------------------------------------------------
+// ШАБЛОНЫ КНИГИ: выбор и редактирование
+// ---------------------------------------------------------------
+function onGenreSelect(name){
+  const t = fsm.book_templates[name] || defaultBookTemplates()["Универсальный"];
+  fsm.current_book_tpl = name;
+  fsm.toc_template = t.toc;
+  fsm.chapter_template = t.chapter;
+  el("tocTpl").value = t.toc;
+  el("chapTpl").value = t.chapter;
+  setPrompt(rebuildCurrentPrompt());
+  persistTemplates();
+  setStatus(stepStatus("🎭 Выбран шаблон жанра: «" + name + "». Все новые промпты будут собираться из него."));
+}
+
+function onTocTplEdit(newText){
+  fsm.toc_template = newText;
+  fsm.book_templates[fsm.current_book_tpl] = {toc: newText, chapter: fsm.chapter_template};
+  setPrompt(rebuildCurrentPrompt());
+  persistTemplates();
+}
+
+function onChapTplEdit(newText){
+  fsm.chapter_template = newText;
+  fsm.book_templates[fsm.current_book_tpl] = {toc: fsm.toc_template, chapter: newText};
+  setPrompt(rebuildCurrentPrompt());
+  persistTemplates();
+}
+
+function saveCurrentTpl(){
+  fsm.book_templates[fsm.current_book_tpl] = {toc: el("tocTpl").value, chapter: el("chapTpl").value};
+  fsm.toc_template = el("tocTpl").value;
+  fsm.chapter_template = el("chapTpl").value;
+  persistTemplates();
+  setStatus(stepStatus("💾 Изменения сохранены в шаблон «" + fsm.current_book_tpl + "»."));
+}
+
+function saveAsNewTpl(){
+  const name = el("newTplName").value.trim();
+  if (!name){ setStatus(stepStatus("⚠️ Введите название нового шаблона.")); return; }
+  const note = name in fsm.book_templates ? "Обновлён существующий" : "Создан новый шаблон жанра";
+  fsm.book_templates[name] = {toc: el("tocTpl").value, chapter: el("chapTpl").value};
+  fsm.current_book_tpl = name;
+  fsm.toc_template = el("tocTpl").value;
+  fsm.chapter_template = el("chapTpl").value;
+  updateGenreSelect();
+  persistTemplates();
+  setStatus(stepStatus("💾 " + note + ": «" + name + "». Теперь он выбран."));
+}
+
+// ---------------------------------------------------------------
+// ШАБЛОНЫ КАРТИНОК: выбор, редактирование, сборка промпта, журнал
+// ---------------------------------------------------------------
+function onImgSelect(name){
+  const t = fsm.image_templates[name] || defaultImageTemplates()["Иллюстрация к главе"];
+  fsm.current_img_tpl = name;
+  fsm.img_template = t;
+  el("imgTpl").value = t;
+  persistTemplates();
+}
+
+function onImgTplEdit(newText){
+  fsm.img_template = newText;
+  fsm.image_templates[fsm.current_img_tpl] = newText;
+  persistTemplates();
+}
+
+function saveCurrentImgTpl(){
+  fsm.image_templates[fsm.current_img_tpl] = el("imgTpl").value;
+  fsm.img_template = el("imgTpl").value;
+  persistTemplates();
+  setStatus(stepStatus("💾 Изменения сохранены в шаблон «" + fsm.current_img_tpl + "»."));
+}
+
+function saveAsNewImgTpl(){
+  const name = el("imgNewName").value.trim();
+  if (!name){ setStatus(stepStatus("⚠️ Введите название нового шаблона.")); return; }
+  const note = name in fsm.image_templates ? "Обновлён существующий" : "Создан новый шаблон";
+  fsm.image_templates[name] = el("imgTpl").value;
+  fsm.current_img_tpl = name;
+  fsm.img_template = el("imgTpl").value;
+  updateImgSelect();
+  persistTemplates();
+  setStatus(stepStatus("💾 " + note + " для картинок: «" + name + "». Теперь он выбран."));
+}
+
+function buildImagePrompt(){
+  if (fsm.state === "ASK_TOPIC"){ setStatus(stepStatus("⚠️ Сначала введите тему книги.")); return; }
+  if (fsm.state === "WAIT_TOC"){
+    el("imgPromptOutput").value = buildPrompt(fsm.img_template, fsm.topic);
+    setStatus(stepStatus("🖼️ Промпт для картинки собран (шаг: оглавление)."));
+    return;
+  }
+  const title = fsm.chapters[fsm.current_idx];
+  el("imgPromptOutput").value = buildPrompt(fsm.img_template, fsm.topic, title);
+  setStatus(stepStatus("🖼️ Промпт собран для главы " + (fsm.current_idx + 1) + ": «" + title + "»."));
+}
+
+function logImageStep(){
+  const promptText = el("imgPromptOutput").value.trim();
+  const answerText = el("imgAnswer").value.trim();
+  if (!promptText){ setStatus(stepStatus("⚠️ Сначала соберите промпт для картинки.")); return; }
+  if (!answerText){ setStatus(stepStatus("⚠️ Вставьте ответ нейросети с описанием картинки.")); return; }
+  let label;
+  if (fsm.state === "WRITE_CHAPTER")
+    label = "🖼️ " + fsm.current_img_tpl + " — «" + fsm.chapters[fsm.current_idx] + "»";
+  else
+    label = "🖼️ " + fsm.current_img_tpl + " — «" + fsm.topic + "»";
+  addHistory(label, promptText, answerText);
+  setStatus(stepStatus("📓 Запись об иллюстрации добавлена в журнал."));
+  el("imgAnswer").value = "";
+}
+
+// ---------------------------------------------------------------
+// СОХРАНЕНИЕ ГЛАВЫ И КНИГИ В .MD
+// ---------------------------------------------------------------
+function saveChapterMd(){
+  if (fsm.state !== "WRITE_CHAPTER"){ setStatus(stepStatus("⚠️ Сохранение главы доступно на шаге главы.")); return; }
+  const text = el("userInput").value.trim() || (fsm.chapter_texts[fsm.current_idx] || "");
+  if (!text){ setStatus(stepStatus("⚠️ Нет текста главы для сохранения.")); return; }
+  fsm.chapter_texts[fsm.current_idx] = text;
+  const name = sanitizeFilename(fsm.topic, "_глава_" + String(fsm.current_idx + 1).padStart(2,"0"));
+  download(name, chapterMarkdown(fsm.current_idx));
+  setFileMsg("Скачан файл: " + name);
+  setStatus(stepStatus("💾 Глава сохранена в .md."));
+}
+
+function saveBookMd(){
+  if (!fsm.topic){ setStatus(stepStatus("⚠️ Сначала введите тему книги.")); return; }
+  if (fsm.state === "WRITE_CHAPTER" && el("userInput").value.trim())
+    fsm.chapter_texts[fsm.current_idx] = el("userInput").value.trim();
+  const name = sanitizeFilename(fsm.topic);
+  download(name, bookMarkdown());
+  setFileMsg("Скачан файл: " + name);
+  setStatus(stepStatus("💾 Книга собрана в .md (недописанные главы помечены)."));
+}
+
+function downloadChapter(){ saveChapterMd(); }
+function downloadBook(){ if (fsm.topic) saveBookMd(); else setStatus(stepStatus("⚠️ Сначала введите тему книги.")); }
+function downloadJournal(){
+  if (!fsm.topic){ setStatus(stepStatus("⚠️ Сначала введите тему книги.")); return; }
+  const name = sanitizeFilename(fsm.topic, "_журнал");
+  download(name, journalMarkdown());
+  setFileMsg("Скачан файл: " + name);
+}
+
+// Инициализация
+updateGenreSelect();
+updateImgSelect();
+setStatus(stepStatus("👋 **Шаг 0:** Введите тему книги, чтобы начать."));
+</script>
+</body>
+</html>
